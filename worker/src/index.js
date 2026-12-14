@@ -42,6 +42,14 @@ export function filterWorks(works,{mode='manual',ng=[],ai='any'}={}){
     return true;
   });
 }
+export function dlsiteType(p){
+  const code=String(p.work_type||p.work_type_name||'').toUpperCase();
+  if(['MNG','COMIC','漫画','マンガ'].some(x=>code.includes(x))) return 'manga';
+  if(['GAM','GAME','ゲーム'].some(x=>code.includes(x))) return 'game';
+  if(['SOU','VOICE','音声','ASMR'].some(x=>code.includes(x))) return 'voice';
+  if(code) return 'other';
+  return undefined;
+}
 export function dedupe(works){
   const seen=new Map();
   for(const w of works){ const k=(w.title||'').replace(/\s+/g,'').toLowerCase();
@@ -73,7 +81,7 @@ export async function dlsiteDetail(id, fetchFn){
   const tags=[...(p.genres||[]).map(g=>g.name||g), ...(p.creaters?.voice_by||[]).map(c=>c.name||c)].filter(Boolean);
   const desc=stripTags(p.intro||p.description||'');
   return {
-    id:'dlsite:'+id, source:'DLsite',
+    id:'dlsite:'+id, source:'DLsite', type:dlsiteType(p),
     title:stripTags(p.work_name||p.name||id),
     author:p.maker_name||p.circle||'',
     cover:p.work_image||p.image_main?.url||'',
