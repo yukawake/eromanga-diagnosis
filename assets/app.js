@@ -1,4 +1,4 @@
-import { QUESTIONS, TAG_GROUPS, NG_TAGS, scoreDiagnosis, filterWorks, dedupeWorks, sortWorks, moveItem, mergeState } from './logic.js';
+import { QUESTIONS, TAG_GROUPS, NG_TAGS, scoreDiagnosis, filterWorks, dedupeWorks, sortWorks, moveItem, mergeState, WORK_TYPES, workTypeOf, filterByType } from './logic.js';
 
 const LS = { state:'eromanga.state.v1', diagnoses:'eromanga.diagnoses.v1', shelf:'eromanga.shelf.v1',
   saved:'eromanga.savedSearches.v1', settings:'eromanga.settings.v1', feedback:'eromanga.feedback.v1' };
@@ -348,13 +348,15 @@ async function appendManual(){
   loading=false; render();
 }
 function listControlsHtml(){
-  return `<label class="small muted">並び替え <select id="sortSel">
+  return `<div class="tabs" style="margin:.4rem 0">${WORK_TYPES.map(([v,l])=>`<button type="button" data-wtype="${v}" class="${state.workType===v?'on':''}">${l}</button>`).join('')}</div>
+  <label class="small muted">並び替え <select id="sortSel">
     ${[['popular','人気（販売数）'],['new','新しい順'],['old','古い順'],['rating','評価'],['priceAsc','価格が安い'],['priceDesc','価格が高い']]
       .map(([v,l])=>`<option value="${v}" ${state.sort===v?'selected':''}>${l}</option>`).join('')}</select></label>
     <label class="small muted">表示 <select id="perSel">${[12,24,48,100].map(n=>
       `<option ${state.perPage===n?'selected':''}>${n}</option>`).join('')}</select></label>`;
 }
 function bindListControls(body){
+  body.querySelectorAll('[data-wtype]').forEach(b=>b.onclick=()=>{ state.workType=b.dataset.wtype; state.listPage=1; render(); });
   const s=body.querySelector('#sortSel'), p=body.querySelector('#perSel');
   if(s) s.onchange=()=>{ state.sort=s.value; render(); };
   if(p) p.onchange=()=>{ state.perPage=Number(p.value); state.listPage=1; render(); };
@@ -366,7 +368,7 @@ function workCard(w){
   return `<article class="work" data-id="${esc(w.id)}">
     ${w.cover?`<img class="cover" src="${esc(w.cover)}" alt="" loading="lazy">`:''}
     <div class="body"><h3>${esc(w.title)}</h3>
-      <div>${w.source?`<span class="badge">${esc(w.source)}</span>`:''}
+      <div>${w.source?`<span class="badge">${esc(w.source)}</span>`:''}<span class="badge">${esc((WORK_TYPES.find(([v])=>v===workTypeOf(w))||[])[1]||'')}</span>
       ${w.ai?'<span class="badge ai">AI生成</span>':(w.aiKnown?'<span class="badge">AI表記なし</span>':'')}
       ${w.price!=null?`<span class="badge">${esc(w.price)}円</span>`:''}</div>
       <div class="tagline">${esc((w.tags||[]).slice(0,5).join(' / '))}</div>
@@ -384,7 +386,7 @@ function workCard(w){
 }
 function renderWorks(el, works, {appendable=false,onAppend=null}={}){
   if(!el) return;
-  const sorted=sortWorks(works,state.sort);
+  const sorted=sortWorks(filterByType(works,state.workType),state.sort);
   const pages=Math.max(1,Math.ceil(sorted.length/state.perPage));
   if(state.listPage>pages) state.listPage=pages;
   const slice=sorted.slice((state.listPage-1)*state.perPage,state.listPage*state.perPage);

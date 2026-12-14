@@ -163,11 +163,26 @@ export const DEFAULT_STATE = {
   tab:'home', exploreMode:'diagnosis', openDiagnosisId:null,
   searchQuery:'', searchPage:1, genreSelected:[], listPage:1, scrollY:0,
   quiz:{mode:'full', phase:0, answers:{}, tags:[], ng:[], aiPref:'any', intensity:{}},
-  sort:'popular', perPage:12,
+  sort:'popular', perPage:12, workType:'manga',
 };
 export function mergeState(saved){
   if(!saved || typeof saved!=='object') return structuredClone(DEFAULT_STATE);
   const s={...structuredClone(DEFAULT_STATE), ...saved};
   s.quiz={...structuredClone(DEFAULT_STATE.quiz), ...(saved.quiz||{})};
   return s;
+}
+
+// Work type separation: manga / game / voice(ASMR) / other
+export const WORK_TYPES=[['manga','漫画'],['game','ゲーム'],['voice','ASMR・音声'],['other','その他'],['all','全部']];
+export function workTypeOf(w){
+  if(w?.type && ['manga','game','voice','other'].includes(w.type)) return w.type;
+  const t=[w?.title,w?.description,(w?.tags||[]).join(' ')].join(' ');
+  if(/ASMR|音声作品|ボイス作品|耳かき|囁きボイス|バイノーラル/.test(t)) return 'voice';
+  if(/ゲーム|RPG|アドベンチャー|シミュレーション|アクション|パズル|ノベルゲーム|体験版/.test(t)) return 'game';
+  if(/動画|アニメーション|CG集|イラスト集|写真集/.test(t)) return 'other';
+  return 'manga';
+}
+export function filterByType(works,type){
+  if(!type||type==='all') return works||[];
+  return (works||[]).filter(w=>workTypeOf(w)===type);
 }
