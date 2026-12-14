@@ -375,24 +375,29 @@ function bindListControls(body){
 // ---------- work cards ----------
 function workCard(w){
   const inRead=shelf.readLater.some(x=>x.id===w.id), inFav=shelf.favorites.some(x=>x.id===w.id);
+  const typeLabel=(WORK_TYPES.find(([v])=>v===workTypeOf(w))||[])[1]||'';
   return `<article class="work" data-id="${esc(w.id)}">
-    ${w.cover?`<img class="cover" src="${esc(w.cover)}" alt="" loading="lazy">`:''}
+    <div class="work-top">
+    ${w.cover?`<img class="cover" src="${esc(w.cover)}" alt="" loading="lazy">`:'<div class="cover"></div>'}
     <div class="body"><h3>${esc(w.title)}</h3>
-      <div>${w.source?`<span class="badge">${esc(w.source)}</span>`:''}<span class="badge">${esc((WORK_TYPES.find(([v])=>v===workTypeOf(w))||[])[1]||'')}</span>
-      ${w.ai?'<span class="badge ai">AI生成</span>':(w.aiKnown?'<span class="badge">AI表記なし</span>':'')}
-      ${w.price!=null?`<span class="badge">${esc(w.price)}円</span>`:''}</div>
-      <div class="tagline">${esc((w.tags||[]).slice(0,5).join(' / '))}</div>
-      <details><summary>詳細</summary><p class="small">${esc(w.description||'')}</p>
-        <div class="tagline">${esc([w.author,w.releaseDate,w.sales?`販売 ${w.sales}`:'',w.rating?`評価 ${w.rating}`:''].filter(Boolean).join(' ・ '))}</div>
-        ${w.author?`<button class="btn" data-author="${esc(w.author)}">この作者の作品だけ</button>`:''}</details>
+      ${w.price!=null?`<div class="price">¥${esc(w.price)}</div>`:''}
+      <div>${(w.tags||[]).slice(0,4).map(t=>`<span class="matchtag">${esc(t)}</span>`).join('')}</div>
+    </div></div>
       <div class="ops">
-        <button class="op-read" data-op="read">${inRead?'後で読む済':'後で読む'}</button>
-        <button class="op-dislike" data-op="dislike">苦手</button>
-        <button class="op-fav" data-op="fav">${inFav?'お気に入り済':'お気に入り'}</button>
+        <button class="op-read ${inRead?'done':''}" data-op="read">${inRead?'✓ 後で読む':'後で読む'}</button>
+        <button class="op-dislike" data-op="dislike">× 苦手</button>
+        <button class="op-fav ${inFav?'done':''}" data-op="fav">${inFav?'✓ お気に入り':'お気に入り'}</button>
         <button class="op-trial" data-op="trial">試し読み</button>
         ${w.url?`<a class="op-official" href="${esc(w.url)}" target="_blank" rel="noopener">公式ページ</a>`:''}
         <a class="op-search" href="https://www.bing.com/search?q=${encodeURIComponent(w.title+' エロ')}" target="_blank" rel="noopener">検索</a>
-      </div></div></article>`;
+      </div>
+      <details><summary>詳細</summary>
+        <div>${w.source?`<span class="badge">${esc(w.source)}</span>`:''}<span class="badge">${esc(typeLabel)}</span>${w.ai?'<span class="badge ai">AI生成</span>':(w.aiKnown?'<span class="badge">AI表記なし</span>':'')}</div>
+        <p class="small">${esc(w.description||'')}</p>
+        <div class="tagline">${esc([w.author,w.releaseDate,w.sales?`販売 ${w.sales}`:'',w.rating?`評価 ${w.rating}`:''].filter(Boolean).join(' ・ '))}</div>
+        <div class="tagline">${esc((w.tags||[]).join(' / '))}</div>
+        ${w.author?`<button class="btn" data-author="${esc(w.author)}">この作者の作品だけ</button>`:''}</details>
+      </article>`;
 }
 function renderWorks(el, works, {appendable=false,onAppend=null}={}){
   if(!el) return;

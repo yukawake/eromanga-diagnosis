@@ -178,7 +178,7 @@ export function workTypeOf(w){
   if(w?.type && ['manga','game','voice','other'].includes(w.type)) return w.type;
   const t=[w?.title,w?.description,(w?.tags||[]).join(' ')].join(' ');
   if(/ASMR|音声作品|ボイス作品|耳かき|囁きボイス|バイノーラル/.test(t)) return 'voice';
-  if(/ゲーム|RPG|アドベンチャー|シミュレーション|アクション|パズル|ノベルゲーム|体験版/.test(t)) return 'game';
+  if(/ゲーム|RPG|アドベンチャー|シミュレーション|アクション|パズル|ノベルゲーム|体験版|SLG|シミュレーションゲーム|育成ゲーム|経営ゲーム|アプリで/.test(t)) return 'game';
   if(/動画|アニメーション|CG集|イラスト集|写真集/.test(t)) return 'other';
   return 'manga';
 }
