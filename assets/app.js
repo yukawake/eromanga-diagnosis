@@ -215,7 +215,7 @@ async function loadRecommendations(id){
   loading=false; render();
 }
 function renderExplore(app){
-  const modes=[['diagnosis','おすすめ'],['genre','ジャンル'],['search','検索']];
+  const modes=[['diagnosis','おすすめ'],['search','検索']]; if(state.exploreMode==='genre') state.exploreMode='search';
   let head=`<h1>探す</h1>${apiBanner()}
     <div class="tabs">${modes.map(([m,l])=>`<button data-mode="${m}" class="${state.exploreMode===m?'on':''}">${l}</button>`).join('')}</div>`;
   app.innerHTML=head+'<div id="exploreBody"></div>';
@@ -223,7 +223,6 @@ function renderExplore(app){
     state.exploreMode=b.dataset.mode; state.listPage=1; render(); pushHist(); });
   const body=$('#exploreBody');
   if(state.exploreMode==='diagnosis') renderExploreDiagnosis(body);
-  else if(state.exploreMode==='genre') renderExploreGenre(body);
   else renderExploreSearch(body);
 }
 function renderExploreDiagnosis(body){
@@ -313,10 +312,21 @@ function renderExploreSearch(body){
       <input id="searchInput" placeholder="タイトル・作者・タグ" value="${esc(state.searchQuery)}" autocomplete="off">
       <button class="btn purple" type="submit">検索</button>
       ${state.searchQuery?'<button class="btn" type="button" id="searchClear">×</button>':''}</form>
+    <details ${state.genreSelected.length?'open':''}><summary>ジャンルで選ぶ${state.genreSelected.length?`（${state.genreSelected.length}個選択中）`:''}</summary>
+    <div class="muted small">最大6つまで。選んだジャンル＋検索語で探すよ</div>
+    ${Object.entries(TAG_GROUPS).map(([g,tags])=>`<h2>${esc(g)}</h2><div>${tags.map(t=>`<button type="button" class="chip genre ${state.genreSelected.includes(t)?'on':''}" data-genre="${esc(t)}">${esc(t)}</button>`).join('')}</div>`).join('')}
+    <div class="row" style="margin:1rem 0"><button class="btn purple" id="genreGo" type="button">このジャンルで探す</button>
+    <button class="btn" id="genreClear" type="button">選択を消す</button></div></details>
     <div class="muted small">診断と関係なく網羅検索。地雷フィルターなし。</div>
     <div class="row" style="margin:.6rem 0"><button class="btn" id="searchSave">この検索を保存</button></div>
     ${savedHtml('search')}<div class="row">${listControlsHtml()}</div><div id="works"></div>`;
-  $('#searchForm').onsubmit=e=>{ e.preventDefault(); runManualSearch($('#searchInput').value.trim()); };
+  $('#searchForm').onsubmit=e=>{ e.preventDefault(); runManualSearch([$('#searchInput').value.trim(),...state.genreSelected].filter(Boolean).join(' ')); };
+  body.querySelectorAll('[data-genre]').forEach(b=>b.onclick=()=>{ const t=b.dataset.genre;
+    if(state.genreSelected.includes(t)) state.genreSelected=state.genreSelected.filter(x=>x!==t);
+    else if(state.genreSelected.length<6) state.genreSelected.push(t); else return toast('最大6つまでです');
+    render(); });
+  const gg=$('#genreGo'); if(gg) gg.onclick=()=>runManualSearch([$('#searchInput').value.trim(),...state.genreSelected].filter(Boolean).join(' '));
+  const gc=$('#genreClear'); if(gc) gc.onclick=()=>{ state.genreSelected=[]; render(); };
   const clear=$('#searchClear'); if(clear) clear.onclick=()=>{ state.searchQuery=''; currentWorks=[]; currentWorksKey=''; render(); };
   $('#searchSave').onclick=()=>{
     const q=$('#searchInput').value.trim(); if(!q) return toast('検索語を入れてください');
