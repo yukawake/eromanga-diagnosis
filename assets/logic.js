@@ -1,13 +1,13 @@
 // Pure logic: scoring, filtering, state helpers. No DOM, no storage access.
 export const AXES = [
-  { id:'closeness', left:'距離感・自由', right:'密着・溺愛・独占', lc:'C', rc:'D', color:'#f2a7c3' },
-  { id:'taboo', left:'健全・安心', right:'背徳・タブー', lc:'S', rc:'T', color:'#c9a7f2' },
-  { id:'lead', left:'主導したい', right:'委ねたい・受け身', lc:'L', rc:'U', color:'#a7c8f2' },
-  { id:'stim', left:'甘い・癒やし', right:'刺激・羞恥・緊張', lc:'G', rc:'H', color:'#f2c9a7' },
-  { id:'world', left:'現実・日常', right:'空想・特殊設定', lc:'R', rc:'F', color:'#a7f2d8' },
-  { id:'read', left:'物語重視', right:'シチュ・実用重視', lc:'N', rc:'E', color:'#d8f2a7' },
-  { id:'pair', left:'複数・変化', right:'固定1対1', lc:'V', rc:'O', color:'#f2a7a7' },
-  { id:'ending', left:'ハッピー・明るい', right:'余韻・暗め・切ない', lc:'A', rc:'M', color:'#a7aef2' },
+  { id:'closeness', left:'距離感・自由', right:'密着・溺愛・独占', lc:'C', rc:'D', color:'#e08bb0' },
+  { id:'taboo', left:'健全・安心', right:'背徳・タブー', lc:'S', rc:'T', color:'#b39ddb' },
+  { id:'lead', left:'主導したい', right:'委ねたい・受け身', lc:'L', rc:'U', color:'#82b4c9' },
+  { id:'stim', left:'甘い・癒やし', right:'刺激・羞恥・緊張', lc:'G', rc:'H', color:'#e0957a' },
+  { id:'world', left:'現実・日常', right:'空想・特殊設定', lc:'R', rc:'F', color:'#6fc2b2' },
+  { id:'read', left:'物語重視', right:'シチュ・実用重視', lc:'N', rc:'E', color:'#dcb96f' },
+  { id:'pair', left:'複数・変化', right:'固定1対1', lc:'V', rc:'O', color:'#a87fb8' },
+  { id:'ending', left:'ハッピー・明るい', right:'余韻・暗め・切ない', lc:'A', rc:'M', color:'#8fb8a2' },
 ];
 
 // Each question: axis id, direction (+1 right pole when agreeing), text.
@@ -163,7 +163,7 @@ export const DEFAULT_STATE = {
   tab:'home', exploreMode:'diagnosis', openDiagnosisId:null,
   searchQuery:'', searchPage:1, genreSelected:[], listPage:1, scrollY:0,
   quiz:{mode:'full', phase:0, answers:{}, tags:[], ng:[], aiPref:'any', intensity:{}},
-  sort:'relevance', perPage:12, workType:'manga',
+  sort:'relevance', perPage:12, workType:'manga', homeMode:'full', ageOk:false, shelfTab:'read', quizStarted:false, recordDetail:false,
 };
 export function mergeState(saved){
   if(!saved || typeof saved!=='object') return structuredClone(DEFAULT_STATE);

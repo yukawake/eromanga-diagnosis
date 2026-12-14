@@ -8,7 +8,7 @@ const save=(k,v)=>{ try{ localStorage.setItem(k,JSON.stringify(v)); }catch{} };
 let state = mergeState(load(LS.state,null));
 let diagnoses = load(LS.diagnoses,[]);
 let shelf = load(LS.shelf,{readLater:[],favorites:[]});
-let savedSearches = load(LS.saved,[]); // {id,name,kind:'search'|'genre',query,genres[]}
+let savedSearches = load(LS.saved,[]);
 let settings = load(LS.settings,{apiBase:''});
 let feedback = load(LS.feedback,{dislikedTags:[],dislikedIds:[]});
 // One-tap record import: #import=<base64url JSON array> (fragment is never sent to a server)
@@ -27,13 +27,14 @@ try{
   }
 }catch{}
 diagnoses.forEach(d=>{ if(d.recommendations?.some(w=>!w.type)) d.recommendations=d.recommendations.filter(w=>workTypeOf(w)==='manga'); });
-let worksCache = {}; // key -> {works,page,exhausted}
 let currentWorks = [], currentWorksKey = '';
 let loading=false, notice='';
 const apiBase=()=> (settings.apiBase || window.APP_CONFIG?.apiBase || '').replace(/\/$/,'');
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const fmtDate=d=>(d||'').slice(0,10).replaceAll('-','/');
+const badge=n=>n>99?'99+':(n||'');
 
 function persist(){ state.scrollY=window.scrollY; save(LS.state,state); }
 function persistAll(){ persist(); save(LS.diagnoses,diagnoses); save(LS.shelf,shelf);
@@ -46,7 +47,11 @@ document.addEventListener('visibilitychange',()=>{ if(document.hidden) persist()
 let hist=[], histIdx=-1, restoring=false;
 function snapshot(){ return JSON.parse(JSON.stringify({...state,scrollY:window.scrollY})); }
 function pushHist(){ if(restoring) return; hist=hist.slice(0,histIdx+1); hist.push(snapshot()); histIdx=hist.length-1; updateNavFloats(); }
-function updateNavFloats(){ $('#backBtn').disabled=histIdx<=0; $('#fwdBtn').disabled=histIdx>=hist.length-1; }
+function updateNavFloats(){
+  const inQuiz = state.tab==='quiz' && state.quizStarted;
+  $('#backBtn').hidden = inQuiz; $('#fwdBtn').hidden = inQuiz;
+  $('#backBtn').disabled=histIdx<=0; $('#fwdBtn').disabled=histIdx>=hist.length-1;
+}
 function goHist(delta){ const i=histIdx+delta; if(i<0||i>=hist.length) return; histIdx=i; restoring=true;
   state=mergeState(JSON.parse(JSON.stringify(hist[i]))); render(); requestAnimationFrame(()=>scrollTo(0,state.scrollY||0));
   restoring=false; updateNavFloats(); }
@@ -79,90 +84,136 @@ async function fetchWorks({q,page=1,mode='manual',ng=[],aiPref='any'}){
 // ---------- rendering ----------
 function render(){
   document.querySelectorAll('#bottomnav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===state.tab));
+  $('#badge-explore').textContent=badge(diagnoses.length);
+  $('#badge-shelf').textContent=badge(shelf.readLater.length+shelf.favorites.length);
+  $('#badge-records').textContent=badge(diagnoses.length);
   const app=$('#app');
-  ({home:renderHome,quiz:renderQuiz,explore:renderExplore,shelf:renderShelf,records:renderRecords}[state.tab]||renderHome)(app);
-  persist();
+  app.className = (state.tab==='quiz'&&state.quizStarted)?'pad24'
+    : ['home','shelf','records'].includes(state.tab)||(state.tab==='quiz')?'pad40':'';
+  ({home:renderHome,quiz:renderQuizTab,explore:renderExplore,shelf:renderShelf,records:renderRecords}[state.tab]||renderHome)(app);
+  updateNavFloats(); persist();
 }
 function apiBanner(){
   if(apiBase()) return '';
-  return `<div class="banner">検索APIが未設定です。診断・記録・本棚は使えます。作品検索には README の手順で Worker をデプロイし、設定にURLを入れてください。</div>`;
+  return `<div class="banner">検索APIが未設定です。診断・記録・本棚は使えます。</div>`;
+}
+function modeRowsHtml(){
+  return `<div class="modes">${[['full','しっかり診断','32問 ・ 潜在意識まで'],['quick','サクッと診断','16問 ・ 気軽に']]
+    .map(([m,t,d])=>`<button type="button" class="moderow ${state.homeMode===m?'on':''}" data-homemode="${m}">
+      <span><span class="t">${t}</span><br><span class="d">${d}</span></span>
+      <span class="check">${state.homeMode===m?'✓':''}</span></button>`).join('')}</div>
+    <label class="age"><input type="checkbox" id="ageOk" ${state.ageOk?'checked':''}>
+      <span>18歳以上で、登場人物は全員成人として扱うことに同意します</span></label>
+    <button class="btn primary wide" id="startBtn" ${state.ageOk?'':'disabled'}>診断を始める</button>`;
+}
+function bindModeRows(app, preset){
+  app.querySelectorAll('[data-homemode]').forEach(b=>b.onclick=()=>{ state.homeMode=b.dataset.homemode; render(); });
+  $('#ageOk').onchange=e=>{ state.ageOk=e.target.checked; render(); };
+  $('#startBtn').onclick=()=>startQuiz(state.homeMode, preset);
 }
 function renderHome(app){
   const latest=diagnoses[0];
-  app.innerHTML=`<h1>好み診断</h1>${apiBanner()}
-    <div class="card"><h2 style="margin-top:0">診断する</h2>
-      <button class="btn primary" id="startFull">しっかり 32問</button>
-      <button class="btn" id="startQuick">サクッと 16問</button></div>
-    ${latest?`<div class="card diagcard" id="latestCard"><div class="muted small">最近の診断</div>
-      <div style="font-size:1.2rem">${esc(latest.result.typeName)}</div>
-      <div class="tagline">${esc(latest.result.topTags.slice(0,6).join(' / '))}</div></div>`:''}
-    <div class="card"><div class="row"><span>本棚</span><span class="spacer"></span>
-      <span class="muted">後で読む ${shelf.readLater.length} / お気に入り ${shelf.favorites.length}</span></div></div>`;
-  $('#startFull').onclick=()=>startQuiz('full');
-  $('#startQuick').onclick=()=>startQuiz('quick');
-  const lc=$('#latestCard'); if(lc) lc.onclick=()=>openDiagnosisWorks(latest.id);
+  app.innerHTML=`<div class="hero"><h1>好み診断</h1><p>自分の性癖を、ちゃんと知る</p></div>${apiBanner()}
+    ${modeRowsHtml()}
+    ${latest?`<div class="sec-head"><h2><span class="dot" style="background:var(--green)"></span>最近の診断</h2>
+      <a href="#" id="seeAll" style="color:var(--green)">すべて見る</a></div>
+      <div class="card" style="margin:0"><div class="tiny muted">${esc(fmtDate(latest.date))}</div>
+        <div class="type-name" style="font-size:24px">${esc(latest.result.typeName)}</div>
+        <div class="code">${esc(latest.result.code)}</div>
+        <div class="tagline">${esc(latest.result.topTags.slice(0,6).join(' / '))}</div>
+        <div style="margin-top:16px"><button class="btn purple" id="latestWorks">おすすめを見る（${latest.recommendations?.length||0}件）</button>
+        <button class="chip small" id="latestRedo">やり直す</button></div></div>
+      ${diagnoses.slice(1,3).map(d=>`<div class="recent-sub" data-recent="${d.id}">
+        <span class="type-name" style="font-size:16px">${esc(d.result.typeName)}</span>
+        <span class="tiny muted"> ${esc(fmtDate(d.date))}</span></div>`).join('')}`:''}
+    <div class="sec-head"><h2><span class="dot" style="background:var(--gold)"></span>本棚</h2></div>
+    <div class="shelf-mini">
+      <div class="card" data-goshelf="read"><div class="small" style="color:var(--blue);font-weight:700">後で読む</div>
+        <div class="n">${shelf.readLater.length}</div></div>
+      <div class="card gold" data-goshelf="fav"><div class="small" style="color:var(--gold);font-weight:700">お気に入り</div>
+        <div class="n">${shelf.favorites.length}</div></div>
+    </div>`;
+  bindModeRows(app);
+  const lw=$('#latestWorks'); if(lw) lw.onclick=()=>openDiagnosisWorks(latest.id);
+  const lr=$('#latestRedo'); if(lr) lr.onclick=()=>startQuiz(latest.mode,{...JSON.parse(JSON.stringify(latest.quiz)),phase:0});
+  const sa=$('#seeAll'); if(sa) sa.onclick=e=>{ e.preventDefault(); setTab('records'); };
+  app.querySelectorAll('[data-recent]').forEach(el=>el.onclick=()=>{ state.openDiagnosisId=el.dataset.recent; setTab('records'); });
+  app.querySelectorAll('[data-goshelf]').forEach(el=>el.onclick=()=>{ state.shelfTab=el.dataset.goshelf; setTab('shelf'); });
 }
 function startQuiz(mode, preset){
   state.quiz = preset ? JSON.parse(JSON.stringify(preset)) :
     {mode,phase:0,answers:{},tags:[],ng:[],aiPref:'any',intensity:{}};
-  state.quiz.mode=mode; state.tab='quiz'; render(); scrollTo(0,0); pushHist();
+  state.quiz.mode=mode; state.quizStarted=true; state.tab='quiz'; render(); scrollTo(0,0); pushHist();
+}
+function renderQuizTab(app){
+  if(!state.quizStarted){
+    app.innerHTML=`<h1><span class="dot"></span>診断</h1>${modeRowsHtml()}`;
+    bindModeRows(app); return;
+  }
+  renderQuiz(app);
 }
 function quizQuestions(){ return state.quiz.mode==='quick'? QUESTIONS.filter((_,i)=>i%2===0) : QUESTIONS; }
+const PHASES=['質問','タグ','タグ','地雷・AI','強さ'];
 function renderQuiz(app){
-  const q=state.quiz;
+  const q=state.quiz, qs=quizQuestions();
+  const answered=qs.filter(x=>q.answers[x.id]!=null).length, un=qs.length-answered;
+  const head=`<div class="quiz-head"><div class="row">
+      <span><span class="stage">${q.phase+1}/5段階</span><br><span class="stage-name">${PHASES[q.phase]}</span></span>
+      <span class="spacer"></span><button class="back-link" id="quitQuiz">やめる</button></div>
+    <div class="progress"><i style="width:${(q.phase+(q.phase===0?answered/qs.length:1))/5*100}%"></i></div>
+    <div class="tiny" style="font-weight:700">${answered}/${qs.length} 回答${un&&q.phase===0?` ・ <span style="color:var(--amber)">未回答 ${un}</span>`:''}</div></div>`;
+  const foot=(nextLabel,disabled)=>`<div class="quiz-foot">
+    <button class="btn" id="qBack" ${q.phase===0?'disabled':''}>戻る</button>
+    <span class="small muted">${q.phase===0&&un?`未回答 ${un}件`:''}</span>
+    <button class="btn primary next" id="qNext" ${disabled?'disabled':''}>${nextLabel}</button></div>`;
   if(q.phase===0){
-    const qs=quizQuestions(); const answered=qs.filter(x=>q.answers[x.id]!=null).length;
-    const un=qs.length-answered;
-    app.innerHTML=`<h1>診断</h1>
-      <div class="muted small">段階 1/2 ・ ${answered}/${qs.length} 回答${un?` ・ <span style="color:var(--amber)">未回答 ${un}</span>`:''}</div>
-      <div class="progress"><i style="width:${answered/qs.length*100}%"></i></div>
-      ${qs.map(x=>`<div class="q ${q.answers[x.id]==null?'unanswered':''}" data-q="${x.id}">
-        <div>${esc(x.text)}</div>
-        <div class="circles"><span class="side">ちがう</span>
-        ${[-2,-1,0,1,2].map((v,i)=>`<button type="button" class="circle s${i} ${q.answers[x.id]===v?'on':''}" data-v="${v}" aria-label="${v}"></button>`).join('')}
-        <span class="side r">そう</span></div></div>`).join('')}
-      <div style="margin:1.4rem 0"><button class="btn primary" id="toTags" ${un?'disabled':''}>次へ${un?`（未回答 ${un}）`:''}</button></div>`;
+    app.innerHTML=head+qs.map((x,i)=>`<div class="q ${q.answers[x.id]==null?'unanswered':''}" data-q="${x.id}">
+        <div><span class="num">${i+1}</span>${esc(x.text)}${q.answers[x.id]==null?'<span class="unbadge">未回答</span>':''}</div>
+        <div class="circles">${[-2,-1,0,1,2].map((v,j)=>`<span class="cell"><button type="button" class="circle s${j} ${q.answers[x.id]===v?'on':''}" data-v="${v}" aria-label="${v}"></button></span>`).join('')}</div>
+        <div class="circle-labels"><span>ちがう</span><span>そう</span></div></div>`).join('')+foot('次へ',!!un);
     app.querySelectorAll('.q').forEach(el=>{
       el.querySelectorAll('.circle').forEach(c=>c.onclick=()=>{
-        q.answers[el.dataset.q]=Number(c.dataset.v); persist(); renderQuiz(app);
+        q.answers[el.dataset.q]=Number(c.dataset.v); persist();
+        const y=window.scrollY; renderQuiz(app); scrollTo(0,y);
       });
     });
-    $('#toTags').onclick=()=>{ q.phase=1; render(); scrollTo(0,0); pushHist(); };
-    return;
-  }
-  // phase 1: tags / NG / intensity / AI
-  const groupHtml=Object.entries(TAG_GROUPS).map(([g,tags])=>{
-    const sel=tags.filter(t=>q.tags.includes(t)).length;
-    return `<h2>${esc(g)} <span class="muted small">${sel}/${tags.length}</span></h2>
-      <div class="row"><button class="btn" data-all="${esc(g)}">全てチェック</button>
-      <button class="btn" data-none="${esc(g)}">全て外す</button></div>
-      <div>${tags.map(t=>`<button type="button" class="chip ${q.tags.includes(t)?'on':''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}</div>`;
-  }).join('');
-  const inten=[['dark','鬱・暗さ'],['ero','エロさ・濃さ'],['special','特殊度'],['story','物語性'],['sweet','甘さ'],['taboo','背徳感']];
-  app.innerHTML=`<h1>タグ</h1><div class="muted small">段階 2/2 ・ なぞってまとめて選択できます</div>
-    ${groupHtml}
-    <h2>地雷（NG）</h2><div>${NG_TAGS.map(t=>`<button type="button" class="chip ng ${q.ng.includes(t)?'on':''}" data-ng="${esc(t)}">${esc(t)}</button>`).join('')}</div>
-    <h2>AI生成</h2><div>${[['ok','AI生成OK'],['ng','AI生成NG'],['any','どちらでも']].map(([v,l])=>
-      `<button type="button" class="chip ${q.aiPref===v?'on':''}" data-ai="${v}">${l}</button>`).join('')}</div>
-    <h2>強さ</h2>${inten.map(([k,l])=>`<div class="row"><span style="width:6.5rem">${l}</span>
+  }else if(q.phase===1||q.phase===2){
+    const groups=Object.entries(TAG_GROUPS).slice(q.phase===1?0:4, q.phase===1?4:8);
+    app.innerHTML=head+`<div class="muted small">なぞってまとめて選択できます</div>`+groups.map(([g,tags])=>{
+      const sel=tags.filter(t=>q.tags.includes(t)).length;
+      return `<h2>${esc(g)} <span class="muted small">${sel}/${tags.length}</span></h2>
+        <div class="row"><button class="chip small" data-all="${esc(g)}">全てチェック</button>
+        <button class="chip small" data-none="${esc(g)}">全て外す</button></div>
+        <div>${tags.map(t=>`<button type="button" class="chip ${q.tags.includes(t)?'on':''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}</div>`;
+    }).join('')+foot('次へ',false);
+    traceSelect(app,'[data-tag]',t=>toggle(q.tags,t));
+    app.querySelectorAll('[data-all]').forEach(b=>b.onclick=()=>{ for(const t of TAG_GROUPS[b.dataset.all]) if(!q.tags.includes(t))q.tags.push(t); render(); });
+    app.querySelectorAll('[data-none]').forEach(b=>b.onclick=()=>{ q.tags=q.tags.filter(t=>!TAG_GROUPS[b.dataset.all].includes(t)); render(); });
+  }else if(q.phase===3){
+    app.innerHTML=head+`<h2>地雷（NG）</h2>
+      <div>${NG_TAGS.map(t=>`<button type="button" class="chip ng ${q.ng.includes(t)?'on':''}" data-ng="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+      <h2>AI生成</h2><div class="ai-cards">${[['ok','AI生成OK'],['ng','AI生成NG'],['any','どちらでも']]
+        .map(([v,l])=>`<button type="button" class="ai-card ${q.aiPref===v?'on':''}" data-ai="${v}">${l}</button>`).join('')}</div>`
+      +foot('次へ',false);
+    traceSelect(app,'[data-ng]',t=>toggle(q.ng,t));
+    app.querySelectorAll('[data-ai]').forEach(b=>b.onclick=()=>{ q.aiPref=b.dataset.ai; render(); });
+  }else{
+    const inten=[['dark','鬱・暗さ'],['ero','エロさ・濃さ'],['special','特殊度'],['story','物語性'],['sweet','甘さ'],['taboo','背徳感']];
+    app.innerHTML=head+inten.map(([k,l])=>`<div class="inten"><span class="l">${l}</span>
       <input type="range" min="1" max="5" step="1" value="${q.intensity[k]||3}" data-int="${k}">
-      <span>${q.intensity[k]||3}/5</span></div>`).join('')}
-    <div style="margin:1.6rem 0"><button class="btn" id="backQ">質問へ戻る</button>
-    <button class="btn primary" id="finish">結果を見る</button></div>`;
-  traceSelect(app,'[data-tag]',t=>toggle(q.tags,t));
-  traceSelect(app,'[data-ng]',t=>toggle(q.ng,t));
-  app.querySelectorAll('[data-all]').forEach(b=>b.onclick=()=>{ for(const t of TAG_GROUPS[b.dataset.all]) if(!q.tags.includes(t))q.tags.push(t); render(); });
-  app.querySelectorAll('[data-none]').forEach(b=>b.onclick=()=>{ q.tags=q.tags.filter(t=>!TAG_GROUPS[b.dataset.all].includes(t)); render(); });
-  app.querySelectorAll('[data-ai]').forEach(b=>b.onclick=()=>{ q.aiPref=b.dataset.ai; render(); });
-  app.querySelectorAll('[data-int]').forEach(r=>r.oninput=()=>{ q.intensity[r.dataset.int]=Number(r.value); persist(); r.nextElementSibling.textContent=r.value+'/5'; });
-  $('#backQ').onclick=()=>{ q.phase=0; render(); scrollTo(0,0); };
-  $('#finish').onclick=finishQuiz;
+      <span class="v">${q.intensity[k]||3}</span></div>`).join('')+foot('結果を見る',false);
+    app.querySelectorAll('[data-int]').forEach(r=>r.oninput=()=>{
+      q.intensity[r.dataset.int]=Number(r.value); persist(); r.nextElementSibling.textContent=r.value; });
+  }
+  $('#quitQuiz').onclick=()=>{ state.quizStarted=false; render(); pushHist(); };
+  const back=$('#qBack'); if(back) back.onclick=()=>{ if(q.phase>0){ q.phase--; render(); scrollTo(0,0); } };
+  $('#qNext').onclick=()=>{ if(q.phase<4){ q.phase++; render(); scrollTo(0,0); pushHist(); } else finishQuiz(); };
 }
 function toggle(arr,v){ const i=arr.indexOf(v); i>=0?arr.splice(i,1):arr.push(v); }
 function traceSelect(root,sel,fn){
   let dragging=false,last=null;
   root.querySelectorAll(sel).forEach(el=>{
-    el.addEventListener('pointerdown',e=>{ dragging=true; last=el; fn(el.dataset.tag||el.dataset.ng); el.classList.toggle('on'); persist(); });
+    el.addEventListener('pointerdown',()=>{ dragging=true; last=el; fn(el.dataset.tag||el.dataset.ng); el.classList.toggle('on'); persist(); });
     el.addEventListener('pointerenter',()=>{ if(dragging&&last!==el){ last=el; fn(el.dataset.tag||el.dataset.ng); el.classList.toggle('on'); persist(); } });
   });
   addEventListener('pointerup',()=>{ if(dragging){ dragging=false; render(); } },{once:false});
@@ -172,28 +223,43 @@ function finishQuiz(){
   const result=scoreDiagnosis(q.answers,q.tags);
   const d={id:uid(),date:new Date().toISOString(),mode:q.mode,quiz:JSON.parse(JSON.stringify(q)),
     result,favorite:false,memo:'',recommendations:[]};
-  diagnoses.unshift(d); persistAll();
+  diagnoses.unshift(d); state.quizStarted=false; persistAll();
   state.openDiagnosisId=d.id; state.tab='records'; render(); scrollTo(0,0); pushHist();
   toast('診断を保存しました');
 }
+
+// ---------- result ----------
+const AXIS_NAMES=['密着度','背徳度','主導権','刺激度','世界観','読み方','構成','結末'];
 function axisHtml(result){
-  return result.axes.map(a=>{
+  return result.axes.map((a,i)=>{
     const right=a.pct>=50, w=Math.abs(a.pct-50);
-    return `<div class="axis"><div class="labels"><span>${esc(a.left)}</span><span>${esc(a.right)} ${a.pct}%</span></div>
-    <div class="bar"><i style="background:${a.color};${right?`left:50%;width:${w}%`:`right:50%;width:${w}%`}"></i></div></div>`;
+    return `<div class="axis"><div class="labels">
+      <span class="name"><i style="background:${a.color}"></i>${AXIS_NAMES[i]||''}</span>
+      <span class="pole">${esc(a.pole||(right?a.right:a.left))}</span>
+      <span class="pct" style="color:${a.color}">${a.pct}%</span></div>
+      <div class="bar"><i style="background:linear-gradient(90deg,${a.color}88,${a.color});${right?`left:50%;width:${w}%`:`right:50%;width:${w}%`}"></i></div></div>`;
   }).join('');
 }
 function resultHtml(d){
   const r=d.result;
-  return `<div class="card"><div class="muted small">${esc(d.date.slice(0,10))} ・ ${d.mode==='quick'?'サクッと':'しっかり'}</div>
-    <div style="font-size:1.35rem;margin:.3rem 0">${esc(r.typeName)}</div>
-    <div class="muted">${esc(r.code)}</div>${axisHtml(r)}
-    <div style="margin-top:.8rem">${r.topTags.slice(0,12).map((t,i)=>
-      `<span class="chip" style="opacity:${1-i*0.05}">${i+1}. ${esc(t)}</span>`).join('')}</div>
-    <p>${esc(r.hypothesis)}</p>
-    <details><summary>詳しい分析</summary>
-      <p class="small">表の好みは選択タグ（${esc(d.quiz.tags.slice(0,10).join('、')||'なし')}）に表れ、深層では最も強い軸「${esc([...r.axes].sort((a,b)=>Math.abs(b.pct-50)-Math.abs(a.pct-50))[0].pole)}」が核になります。刺さりやすい条件は上位タグの組み合わせで、避けるべきものは地雷（${esc(d.quiz.ng.join('、')||'なし')}）です。</p>
-    </details></div>`;
+  return `<div class="result-head"><div class="tiny muted">${esc(fmtDate(d.date))} ・ ${d.mode==='quick'?'サクッと':'しっかり'}</div>
+    <div class="type-name">${esc(r.typeName)}</div><div class="code">${esc(r.code)}</div></div>
+    ${axisHtml(r)}
+    <div class="top-tags">${r.topTags.slice(0,8).map((t,i)=>
+      `<span class="chip ${i===0?'rank1':i<3?'rank23':''}">${i+1}. ${esc(t)}</span>`).join('')}</div>
+    <p class="hypothesis">${esc(r.hypothesis)}</p>
+    <button class="btn purple wide" id="resultWorks" style="padding:14px;font-size:17px">おすすめを見る</button>
+    <details class="analysis"><summary>詳しい分析</summary>
+      <h2><span class="dot" style="background:var(--purple)"></span>分析</h2>
+      <ul>
+        <li>表の好みは選択タグ（${esc((d.quiz?.tags||[]).slice(0,10).join('、')||'なし')}）に表れます</li>
+        <li>深層では最も強い軸「${esc([...r.axes].sort((a,b)=>Math.abs(b.pct-50)-Math.abs(a.pct-50))[0].pole)}」が核になります</li>
+        <li>刺さりやすい条件は上位タグの組み合わせです</li>
+        <li>避けるべきものは地雷（${esc((d.quiz?.ng||[]).join('、')||'なし')}）です</li>
+      </ul>
+      <h2>タグランキング</h2>
+      <div>${r.topTags.slice(0,12).map((t,i)=>`<span class="chip small">${i+1}. ${esc(t)}</span>`).join('')}</div>
+    </details>`;
 }
 
 // ---------- explore ----------
@@ -207,19 +273,20 @@ async function loadRecommendations(id){
   currentWorksKey='diag:'+id;
   if(d.recommendations?.length){ currentWorks=d.recommendations; render(); return; }
   if(!apiBase()){ currentWorks=[]; render(); return; }
-  loading=true; render();
+  loading=true; notice=''; render();
   try{
     const q=d.result.topTags.slice(0,3).join(' ')||'純愛';
-    const {works}=await fetchWorks({q,mode:'recommend',ng:d.quiz.ng,aiPref:d.quiz.aiPref});
+    const {works}=await fetchWorks({q,mode:'recommend',ng:d.quiz?.ng||[],aiPref:d.quiz?.aiPref||'any'});
     d.recommendations=works; currentWorks=works; persistAll();
-  }catch{ notice='検索に失敗しました。API URLを確認してください。'; }
+  }catch{ notice='検索に失敗しました'; }
   loading=false; render();
 }
 function renderExplore(app){
-  const modes=[['diagnosis','おすすめ'],['search','検索']]; if(state.exploreMode==='genre') state.exploreMode='search';
-  let head=`<h1>探す</h1>${apiBanner()}
-    <div class="tabs">${modes.map(([m,l])=>`<button data-mode="${m}" class="${state.exploreMode===m?'on':''}">${l}</button>`).join('')}</div>`;
-  app.innerHTML=head+'<div id="exploreBody"></div>';
+  if(state.exploreMode==='genre') state.exploreMode='search';
+  const modes=[['diagnosis','おすすめ'],['search','検索']];
+  app.innerHTML=`<h1><span class="dot" style="background:var(--purple)"></span>探す</h1>${apiBanner()}
+    <div class="tabs">${modes.map(([m,l])=>`<button data-mode="${m}" class="${state.exploreMode===m?'on':''}">${l}${m==='diagnosis'&&diagnoses.length?` <span class="tiny">${diagnoses.length}</span>`:''}</button>`).join('')}</div>
+    <div id="exploreBody"></div>`;
   app.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
     state.exploreMode=b.dataset.mode; state.listPage=1; render(); pushHist(); });
   const body=$('#exploreBody');
@@ -228,34 +295,41 @@ function renderExplore(app){
 }
 function renderExploreDiagnosis(body){
   if(!state.openDiagnosisId || !diagnoses.some(d=>d.id===state.openDiagnosisId)){
-    body.innerHTML = diagnoses.length? diagnoses.map((d,i)=>`
+    body.innerHTML = diagnoses.length? `<div class="diag-grid">${diagnoses.map((d,i)=>`
       <div class="card diagcard" data-diag="${d.id}">
-        ${i===0?'<span class="badge" style="color:var(--pink);border-color:var(--pink)">最新</span>':''}
-        <div style="font-size:1.15rem">${esc(d.result.typeName)}</div>
-        <div class="tagline">${esc(d.result.topTags.slice(0,6).join(' / '))}</div>
-        <div class="muted small">おすすめ ${d.recommendations?.length||0}件 ・ ${esc(d.date.slice(0,10))}</div>
+        <div class="tiny muted">${esc(fmtDate(d.date))} ${i===0?'<span class="latest">最新</span>':''}</div>
+        <div class="type-name">${esc(d.result.typeName)}</div>
+        <div class="code">${esc(d.result.code)}</div>
+        <div>${d.result.topTags.slice(0,4).map(t=>`<span class="matchtag">${esc(t)}</span>`).join('')}</div>
         ${d.recommendations?.length?`<div class="thumbs">${d.recommendations.slice(0,4).filter(w=>w.cover).map(w=>`<img src="${esc(w.cover)}" alt="">`).join('')}</div>`:''}
-      </div>`).join('')
+        <div class="count">おすすめ ${d.recommendations?.length||0}件</div>
+      </div>`).join('')}</div>`
       : '<p class="muted">まだ診断がありません。診断タブから始めてください。</p>';
     body.querySelectorAll('[data-diag]').forEach(el=>el.onclick=()=>openDiagnosisWorks(el.dataset.diag));
     return;
   }
   const d=diagnoses.find(x=>x.id===state.openDiagnosisId);
-  body.innerHTML=`<button class="btn" id="backCards">診断カードへ戻る</button>
-    <h2>${esc(d.result.typeName)} のおすすめ</h2>
-    <div class="row"><button class="btn purple" id="research">再検索</button>
-    ${listControlsHtml()}</div><div id="works"></div>`;
+  body.innerHTML=`<button class="back-link" id="backCards">← 探す（診断カード一覧）</button>
+    <div class="row" style="margin-top:14px"><h2 style="margin:0;font-size:30px"><span class="dot"></span>${esc(d.result.typeName)}</h2>
+    <span class="spacer"></span><button class="chip small" id="seeResult">結果を見る</button></div>
+    <div>${d.result.topTags.slice(0,8).map(t=>`<button type="button" class="chip small genre" data-toptag="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+    <div class="row" style="margin-top:10px"><button class="btn purple" id="research">再検索</button></div>
+    ${listControlsHtml()}<div id="works"></div>`;
   $('#backCards').onclick=()=>{ state.openDiagnosisId=null; render(); pushHist(); };
+  $('#seeResult').onclick=()=>setTab('records');
+  body.querySelectorAll('[data-toptag]').forEach(b=>b.onclick=()=>{
+    state.exploreMode='search'; state.genreSelected=[b.dataset.toptag]; render(); runManualSearch(b.dataset.toptag); });
   $('#research').onclick=()=>{ d.recommendations=[]; persistAll(); loadRecommendations(d.id); };
   bindListControls(body);
-  renderWorks($('#works'), currentWorksKey==='diag:'+d.id?currentWorks:(d.recommendations||[]), {appendable:true,onAppend:()=>appendRecommendations(d)});
+  renderWorks($('#works'), currentWorksKey==='diag:'+d.id?currentWorks:(d.recommendations||[]),
+    {appendable:true,onAppend:()=>appendRecommendations(d)});
 }
 async function appendRecommendations(d){
   if(loading||!apiBase()) return; loading=true;
   try{
     const page=1+Math.ceil((d.recommendations?.length||0)/24);
     const q=d.result.topTags.slice(0,3).join(' ')||'純愛';
-    const {works,exhausted}=await fetchWorks({q,page,mode:'recommend',ng:d.quiz.ng,aiPref:d.quiz.aiPref});
+    const {works,exhausted}=await fetchWorks({q,page,mode:'recommend',ng:d.quiz?.ng||[],aiPref:d.quiz?.aiPref||'any'});
     const known=new Set((d.recommendations||[]).map(w=>w.id));
     const add=works.filter(w=>!known.has(w.id));
     d.recommendations=[...(d.recommendations||[]),...add]; currentWorks=d.recommendations;
@@ -285,54 +359,39 @@ function bindSaved(body,kind,run){
     const s=savedSearches.find(x=>x.id===b.dataset.rename); const name=prompt('名前',s.name);
     if(name){ s.name=name; persistAll(); render(); } });
 }
-function renderExploreGenre(body){
-  body.innerHTML=`<div class="muted small">最大6つまで。地雷フィルターなし。</div>
-    ${Object.entries(TAG_GROUPS).map(([g,tags])=>`<h2>${esc(g)}</h2><div>${tags.map(t=>
-      `<button type="button" class="chip genre ${state.genreSelected.includes(t)?'on':''}" data-genre="${esc(t)}">${esc(t)}</button>`).join('')}</div>`).join('')}
-    <div class="row" style="margin:1rem 0"><button class="btn purple" id="genreGo">作品を見る</button>
-    <button class="btn" id="genreSave">この条件を保存</button></div>
-    ${savedHtml('genre')}<div class="row">${listControlsHtml()}</div><div id="works"></div>`;
-  body.querySelectorAll('[data-genre]').forEach(b=>b.onclick=()=>{
-    const t=b.dataset.genre;
-    if(state.genreSelected.includes(t)) state.genreSelected=state.genreSelected.filter(x=>x!==t);
-    else if(state.genreSelected.length<6) state.genreSelected.push(t);
-    else { toast('最大6つまでです'); return; }
-    render();
-  });
-  $('#genreGo').onclick=()=>runManualSearch(state.genreSelected.join(' '));
-  $('#genreSave').onclick=()=>{
-    if(!state.genreSelected.length) return toast('ジャンルを選んでください');
-    savedSearches.push({id:uid(),kind:'genre',name:state.genreSelected.join('・'),genres:[...state.genreSelected]});
-    persistAll(); render(); toast('保存しました'); };
-  bindSaved(body,'genre',s=>{ state.genreSelected=[...(s.genres||[])]; render(); runManualSearch(state.genreSelected.join(' ')); });
-  bindListControls(body);
-  renderWorks($('#works'), currentWorksKey.startsWith('manual:')?currentWorks:[], {appendable:true,onAppend:appendManual});
-}
 function renderExploreSearch(body){
   body.innerHTML=`<form class="searchrow" id="searchForm">
       <input id="searchInput" placeholder="タイトル・作者・タグ" value="${esc(state.searchQuery)}" autocomplete="off">
-      <button class="btn purple" type="submit">検索</button>
-      ${state.searchQuery?'<button class="btn" type="button" id="searchClear">×</button>':''}</form>
+      <button class="btn purple" type="submit" style="margin:0">検索</button>
+      ${state.searchQuery?'<button class="btn" type="button" id="searchClear" style="margin:0">×</button>':''}</form>
     <details ${state.genreSelected.length?'open':''}><summary>ジャンルで選ぶ${state.genreSelected.length?`（${state.genreSelected.length}個選択中）`:''}</summary>
-    <div class="muted small">最大6つまで。選んだジャンル＋検索語で探すよ</div>
+    <div class="muted small">最大6つまで。選んだジャンル＋検索語で探します</div>
     ${Object.entries(TAG_GROUPS).map(([g,tags])=>`<h2>${esc(g)}</h2><div>${tags.map(t=>`<button type="button" class="chip genre ${state.genreSelected.includes(t)?'on':''}" data-genre="${esc(t)}">${esc(t)}</button>`).join('')}</div>`).join('')}
-    <div class="row" style="margin:1rem 0"><button class="btn purple" id="genreGo" type="button">このジャンルで探す</button>
+    <div class="row" style="margin:16px 0"><button class="btn green" id="genreGo" type="button" style="flex:1;min-height:48px">このジャンルで探す</button>
+    <button class="btn" id="genreSave" type="button">保存</button>
     <button class="btn" id="genreClear" type="button">選択を消す</button></div></details>
-    <div class="muted small">診断と関係なく網羅検索。地雷フィルターなし。</div>
-    <div class="row" style="margin:.6rem 0"><button class="btn" id="searchSave">この検索を保存</button></div>
-    ${savedHtml('search')}<div class="row">${listControlsHtml()}</div><div id="works"></div>`;
-  $('#searchForm').onsubmit=e=>{ e.preventDefault(); runManualSearch([$('#searchInput').value.trim(),...state.genreSelected].filter(Boolean).join(' ')); };
+    <div class="row" style="margin:12px 0"><button class="chip small" id="searchSave" style="color:var(--purple)">条件を保存</button>
+    <span class="small muted">診断と関係なく網羅検索。地雷フィルターなし</span></div>
+    ${savedHtml('search')}${savedHtml('genre')}${listControlsHtml()}<div id="works"></div>`;
+  const run=()=>runManualSearch([$('#searchInput').value.trim(),...state.genreSelected].filter(Boolean).join(' '));
+  $('#searchForm').onsubmit=e=>{ e.preventDefault(); run(); };
   body.querySelectorAll('[data-genre]').forEach(b=>b.onclick=()=>{ const t=b.dataset.genre;
     if(state.genreSelected.includes(t)) state.genreSelected=state.genreSelected.filter(x=>x!==t);
     else if(state.genreSelected.length<6) state.genreSelected.push(t); else return toast('最大6つまでです');
     render(); });
-  const gg=$('#genreGo'); if(gg) gg.onclick=()=>runManualSearch([$('#searchInput').value.trim(),...state.genreSelected].filter(Boolean).join(' '));
-  const gc=$('#genreClear'); if(gc) gc.onclick=()=>{ state.genreSelected=[]; render(); };
-  const clear=$('#searchClear'); if(clear) clear.onclick=()=>{ state.searchQuery=''; currentWorks=[]; currentWorksKey=''; render(); };
+  $('#genreGo').onclick=run;
+  $('#genreClear').onclick=()=>{ state.genreSelected=[]; render(); };
+  $('#genreSave').onclick=()=>{
+    if(!state.genreSelected.length) return toast('ジャンルを選んでください');
+    savedSearches.push({id:uid(),kind:'genre',name:state.genreSelected.join('・'),genres:[...state.genreSelected]});
+    persistAll(); render(); toast('保存しました'); };
+  const clear=$('#searchClear'); if(clear) clear.onclick=()=>{ state.searchQuery=''; currentWorks=[]; currentWorksKey=''; notice=''; render(); };
   $('#searchSave').onclick=()=>{
-    const q=$('#searchInput').value.trim(); if(!q) return toast('検索語を入れてください');
+    const q=[ $('#searchInput').value.trim(),...state.genreSelected].filter(Boolean).join(' ');
+    if(!q) return toast('検索語を入れてください');
     savedSearches.push({id:uid(),kind:'search',name:q,query:q}); persistAll(); render(); toast('保存しました'); };
   bindSaved(body,'search',s=>runManualSearch(s.query));
+  bindSaved(body,'genre',s=>{ state.genreSelected=[...(s.genres||[])]; render(); runManualSearch(state.genreSelected.join(' ')); });
   bindListControls(body);
   renderWorks($('#works'), currentWorksKey.startsWith('manual:')?currentWorks:[], {appendable:true,onAppend:appendManual});
 }
@@ -340,11 +399,11 @@ async function runManualSearch(q){
   if(!q) return;
   state.searchQuery=q; state.searchPage=1; state.listPage=1;
   currentWorksKey='manual:'+q;
-  if(!apiBase()){ currentWorks=[]; notice='検索APIが未設定です（設定からURLを入力）'; render(); return; }
+  if(!apiBase()){ currentWorks=[]; notice='検索APIが未設定です'; render(); return; }
   loading=true; notice=''; render();
   try{ const {works,exhausted}=await fetchWorks({q,page:1,mode:'manual'});
     currentWorks=works; if(exhausted) notice='候補はここまでです';
-  }catch{ notice='検索に失敗しました。API URLを確認してください。'; currentWorks=[]; }
+  }catch{ notice='検索に失敗しました'; currentWorks=[]; }
   loading=false; render(); pushHist();
 }
 async function appendManual(){
@@ -359,15 +418,21 @@ async function appendManual(){
   loading=false; render();
 }
 function listControlsHtml(){
-  return `<div class="tabs" style="margin:.4rem 0">${WORK_TYPES.map(([v,l])=>`<button type="button" data-wtype="${v}" class="${state.workType===v?'on':''}">${l}</button>`).join('')}</div>
-  <label class="small muted">並び替え <select id="sortSel">
+  return `<div class="tabs wtypes">${WORK_TYPES.map(([v,l])=>`<button type="button" data-wtype="${v}" class="${state.workType===v?'on':''}">${l}</button>`).join('')}</div>
+  <div class="controls"><label class="small muted">並び替え <select id="sortSel">
     ${[['relevance','合う順'],['popular','人気（販売数）'],['new','新しい順'],['old','古い順'],['rating','評価'],['priceAsc','価格が安い'],['priceDesc','価格が高い']]
       .map(([v,l])=>`<option value="${v}" ${state.sort===v?'selected':''}>${l}</option>`).join('')}</select></label>
     <label class="small muted">表示 <select id="perSel">${[12,24,48,100].map(n=>
-      `<option ${state.perPage===n?'selected':''}>${n}</option>`).join('')}</select></label>`;
+      `<option ${state.perPage===n?'selected':''}>${n}</option>`).join('')}</select></label></div>`;
 }
 function bindListControls(body){
-  body.querySelectorAll('[data-wtype]').forEach(b=>b.onclick=()=>{ state.workType=b.dataset.wtype; state.listPage=1; render(); });
+  body.querySelectorAll('[data-wtype]').forEach(b=>b.onclick=()=>{
+    state.workType=b.dataset.wtype; state.listPage=1; notice='';
+    const d=diagnoses.find(x=>x.id===state.openDiagnosisId);
+    render();
+    if(state.tab==='explore'&&state.exploreMode==='diagnosis'&&d){ d.recommendations=[]; persistAll(); loadRecommendations(d.id); }
+    else if(state.tab==='explore'&&state.searchQuery) runManualSearch(state.searchQuery);
+  });
   const s=body.querySelector('#sortSel'), p=body.querySelector('#perSel');
   if(s) s.onchange=()=>{ state.sort=s.value; render(); };
   if(p) p.onchange=()=>{ state.perPage=Number(p.value); state.listPage=1; render(); };
@@ -377,12 +442,17 @@ function bindListControls(body){
 function workCard(w){
   const inRead=shelf.readLater.some(x=>x.id===w.id), inFav=shelf.favorites.some(x=>x.id===w.id);
   const typeLabel=(WORK_TYPES.find(([v])=>v===workTypeOf(w))||[])[1]||'';
+  const d=diagnoses.find(x=>x.id===state.openDiagnosisId);
+  const want=d?.result.topTags||[];
+  const matched=(w.tags||[]).filter(t=>want.includes(t));
+  const shown=(matched.length?matched:(w.tags||[])).slice(0,4);
   return `<article class="work" data-id="${esc(w.id)}">
+    <span class="swipe-hint l">苦手</span><span class="swipe-hint r">後で読む</span>
     <div class="work-top">
     ${w.cover?`<img class="cover" src="${esc(w.cover)}" alt="" loading="lazy">`:'<div class="cover"></div>'}
     <div class="body"><h3>${esc(w.title)}</h3>
       ${w.price!=null?`<div class="price">¥${esc(w.price)}</div>`:''}
-      <div>${(w.tags||[]).slice(0,4).map(t=>`<span class="matchtag">${esc(t)}</span>`).join('')}</div>
+      <div>${shown.map(t=>`<span class="matchtag">${esc(t)}</span>`).join('')}</div>
     </div></div>
       <div class="ops">
         <button class="op-read ${inRead?'done':''}" data-op="read">${inRead?'✓ 後で読む':'後で読む'}</button>
@@ -393,11 +463,11 @@ function workCard(w){
         <a class="op-search" href="https://www.bing.com/search?q=${encodeURIComponent(w.title+' エロ')}" target="_blank" rel="noopener">検索</a>
       </div>
       <details><summary>詳細</summary>
-        <div>${w.source?`<span class="badge">${esc(w.source)}</span>`:''}<span class="badge">${esc(typeLabel)}</span>${w.ai?'<span class="badge ai">AI生成</span>':(w.aiKnown?'<span class="badge">AI表記なし</span>':'')}</div>
+        <div style="margin-top:10px">${w.source?`<span class="badge">${esc(w.source)}</span>`:''}<span class="badge">${esc(typeLabel)}</span>${w.ai?'<span class="badge ai">AI生成</span>':(w.aiKnown?'<span class="badge">AI表記なし</span>':'')}</div>
         <p class="small">${esc(w.description||'')}</p>
         <div class="tagline">${esc([w.author,w.releaseDate,w.sales?`販売 ${w.sales}`:'',w.rating?`評価 ${w.rating}`:''].filter(Boolean).join(' ・ '))}</div>
         <div class="tagline">${esc((w.tags||[]).join(' / '))}</div>
-        ${w.author?`<button class="btn" data-author="${esc(w.author)}">この作者の作品だけ</button>`:''}</details>
+        ${w.author?`<button class="btn" data-author="${esc(w.author)}" style="margin-top:10px">この作者の作品だけ</button>`:''}</details>
       </article>`;
 }
 function renderWorks(el, works, {appendable=false,onAppend=null}={}){
@@ -415,23 +485,22 @@ function renderWorks(el, works, {appendable=false,onAppend=null}={}){
     ${notice?`<p class="muted small">${esc(notice)}</p>`:''}
     <p class="muted small">${sorted.length}件</p>
     <div class="works">${slice.map(workCard).join('')||'<p class="muted">作品がありません</p>'}</div>
-    <div class="pager"><button class="btn" id="pgPrev" ${state.listPage<=1?'disabled':''}>前へ</button>
-    <span>${state.listPage} / ${pages}</span>
-    <button class="btn" id="pgNext" ${state.listPage>=pages?'disabled':''}>次へ</button></div>`;
+    <div class="pager"><button class="btn" id="pgPrev" ${state.listPage<=1?'disabled':''}>← 前</button>
+    <span class="small">${state.listPage}/${pages}ページ 全${sorted.length}件</span>
+    <button class="btn next" id="pgNext" ${state.listPage>=pages?'disabled':''}>次 →</button></div>`;
   const prev=el.querySelector('#pgPrev'), next=el.querySelector('#pgNext');
   if(prev) prev.onclick=()=>{ state.listPage--; render(); scrollTo(0,0); };
   if(next) next.onclick=()=>{
     state.listPage++;
-    if(appendable && state.listPage>=pages-0 && onAppend) onAppend();
+    if(appendable && state.listPage>=pages && onAppend) onAppend();
     render(); scrollTo(0,0);
   };
-  // near last page: append in background
   if(appendable && onAppend && sorted.length && state.listPage>=pages && !loading && !notice) onAppend();
   el.querySelectorAll('.work').forEach(card=>{
     const w=sorted.find(x=>String(x.id)===card.dataset.id); if(!w) return;
     card.querySelectorAll('[data-op]').forEach(b=>b.onclick=()=>workOp(w,b.dataset.op));
     const ab=card.querySelector('[data-author]');
-    if(ab) ab.onclick=()=>{ state.exploreMode='search'; render(); runManualSearch(w.author); };
+    if(ab) ab.onclick=()=>{ state.tab='explore'; state.exploreMode='search'; render(); runManualSearch(w.author); };
     attachGestures(card,w);
   });
 }
@@ -439,7 +508,7 @@ function saveToShelf(w,kind){
   const list=kind==='fav'?shelf.favorites:shelf.readLater;
   if(!list.some(x=>x.id===w.id)) list.unshift(w);
   persistAll();
-  toast(kind==='fav'?'お気に入りに入れました':'後で読むに入れました',()=>setTab('shelf'));
+  toast(kind==='fav'?'お気に入りに入れました':'後で読むに入れました',()=>{ state.shelfTab=kind; setTab('shelf'); });
   render();
 }
 function workOp(w,op){
@@ -450,10 +519,10 @@ function workOp(w,op){
 }
 function openDislike(w){
   const reasons=['絵柄が好きじゃない','話が合わない','キャラが合わない',...(w.tags||[]).slice(0,8)];
-  openModal(`<h2>どこが苦手？</h2><div>${reasons.map(r=>
+  openModal(`<h2 style="margin-top:0">どこが苦手？</h2><div>${reasons.map(r=>
     `<button type="button" class="chip" data-reason="${esc(r)}">${esc(r)}</button>`).join('')}</div>
-    <div style="margin-top:1rem"><button class="btn primary" id="dislikeGo">代わりを探す</button>
-    <button class="btn" id="modalClose">閉じる</button></div>`);
+    <div style="margin-top:16px"><button class="btn wide" id="dislikeGo" style="background:var(--grayfill);color:#fff">代わりを探す</button>
+    <button class="btn wide" id="modalClose" style="margin-top:8px">閉じる</button></div>`);
   const chosen=new Set();
   document.querySelectorAll('[data-reason]').forEach(b=>b.onclick=()=>{
     b.classList.toggle('on'); chosen.has(b.dataset.reason)?chosen.delete(b.dataset.reason):chosen.add(b.dataset.reason); });
@@ -462,56 +531,68 @@ function openDislike(w){
     feedback.dislikedIds.push(w.id);
     for(const r of chosen) if((w.tags||[]).includes(r) && !feedback.dislikedTags.includes(r)) feedback.dislikedTags.push(r);
     currentWorks=currentWorks.filter(x=>x.id!==w.id);
+    shelf.readLater=shelf.readLater.filter(x=>x.id!==w.id);
+    shelf.favorites=shelf.favorites.filter(x=>x.id!==w.id);
     const d=diagnoses.find(x=>x.id===state.openDiagnosisId);
     if(d?.recommendations) d.recommendations=d.recommendations.filter(x=>x.id!==w.id);
     persistAll(); closeModal(); render();
     toast('代わりを探しています');
-    if(d) await appendRecommendations(d); else await appendManual();
+    if(state.tab==='explore'&&state.exploreMode==='diagnosis'&&d) await appendRecommendations(d);
+    else if(state.tab==='explore') await appendManual();
     toast('代わりが見つかりました');
   };
 }
 async function openTrial(w){
   if(w.samples?.length){
-    openModal(`<h2>試し読み</h2>${w.samples.map(s=>`<img class="sample" src="${esc(s)}" alt="">`).join('')}
-      <button class="btn" id="modalClose">閉じる</button>`);
+    openModal(`<div class="small" style="color:var(--teal);font-weight:700">試し読み</div>
+      <h2 style="margin:6px 0 12px">${esc(w.title)}</h2>
+      ${w.samples.map(s=>`<img class="sample" src="${esc(s)}" alt="">`).join('')}
+      ${w.url?`<a class="btn primary wide" href="${esc(w.url)}" target="_blank" rel="noopener">公式ページ</a>`:''}
+      <button class="btn wide" id="modalClose" style="margin-top:8px">閉じる</button>`,true);
   }else if(apiBase()&&w.url){
-    openModal('<p class="muted">サンプルを確認しています…</p>');
+    openModal('<p class="muted">サンプルを確認しています…</p>',true);
     try{ const data=await api('/detail?url='+encodeURIComponent(w.url));
       if(data.samples?.length){ w.samples=data.samples; return openTrial(w); }
     }catch{}
-    openModal(`<p>公式サンプルなし</p><button class="btn" id="modalClose">閉じる</button>`);
+    openModal(`<p>公式サンプルなし</p><button class="btn wide" id="modalClose">閉じる</button>`,true);
   }else{
-    openModal(`<p>公式サンプルなし</p><button class="btn" id="modalClose">閉じる</button>`);
+    openModal(`<p>公式サンプルなし</p><button class="btn wide" id="modalClose">閉じる</button>`,true);
   }
   const c=$('#modalClose'); if(c) c.onclick=closeModal;
 }
-function openModal(html){ const m=$('#modal'); m.innerHTML=`<div class="sheet">${html}</div>`; m.hidden=false;
+function openModal(html,center){ const m=$('#modal');
+  m.innerHTML=`<div class="sheet ${center?'center':''}">${html}</div>`; m.hidden=false;
   m.onclick=e=>{ if(e.target===m) closeModal(); }; }
 function closeModal(){ $('#modal').hidden=true; $('#modal').innerHTML=''; }
 
 // swipe / double-tap / long-press frame throw
 function attachGestures(card,w){
-  let sx=0,sy=0,dx=0,dy=0,dir=null,longTimer=null,lifted=false,lastTap=0;
+  let sx=0,sy=0,dx=0,dy=0,dir=null,longTimer=null,lifted=false,lastTap=0,active=false;
+  const hintL=card.querySelector('.swipe-hint.l'), hintR=card.querySelector('.swipe-hint.r');
   card.addEventListener('pointerdown',e=>{
     if(e.target.closest('button,a,summary')) return;
-    sx=e.clientX; sy=e.clientY; dx=dy=0; dir=null; lifted=false;
+    active=true; sx=e.clientX; sy=e.clientY; dx=dy=0; dir=null; lifted=false;
     longTimer=setTimeout(()=>{ lifted=true; $('#frameHint').classList.add('show');
       card.style.transform='scale(1.02)'; },450);
   });
   card.addEventListener('pointermove',e=>{
-    if(!sx&&!sy) return;
+    if(!active) return;
     dx=e.clientX-sx; dy=e.clientY-sy;
     if(!dir && Math.hypot(dx,dy)>12) dir=Math.abs(dx)>Math.abs(dy)?'h':'v';
     if(dir==='h'&&!lifted){ clearTimeout(longTimer);
-      card.style.transform=`translateX(${dx}px) rotate(${dx/40}deg)`; }
+      card.style.transform=`translateX(${dx}px) rotate(${dx/40}deg)`;
+      if(hintL) hintL.style.opacity=dx<-20?1:0;
+      if(hintR) hintR.style.opacity=dx>20?1:0; }
     if(lifted) card.style.transform=`translate(${dx}px,${dy}px) scale(1.02)`;
   });
   const end=e=>{
+    if(!active) return; active=false;
     clearTimeout(longTimer); $('#frameHint').classList.remove('show');
     card.style.transform='';
+    if(hintL) hintL.style.opacity=0; if(hintR) hintR.style.opacity=0;
     const edge=44, x=e.clientX, y=e.clientY;
     if(lifted && (x<edge||y<edge||x>innerWidth-edge||y>innerHeight-edge)){
-      open('https://www.bing.com/search?q='+encodeURIComponent(w.title+' エロ'),'_blank'); sx=sy=0; return;
+      open('https://www.bing.com/search?q='+encodeURIComponent(w.title+' エロ'),'_blank'); return;
     }
     if(dir==='h'&&Math.abs(dx)>42){ dx<0?openDislike(w):saveToShelf(w,'read'); }
     else if(Math.hypot(dx,dy)<10){
@@ -519,7 +600,6 @@ function attachGestures(card,w){
       if(now-lastTap<320) saveToShelf(w,'fav');
       lastTap=now;
     }
-    sx=sy=0;
   };
   card.addEventListener('pointerup',end);
   card.addEventListener('pointercancel',end);
@@ -529,56 +609,97 @@ function attachGestures(card,w){
 function renderShelf(app){
   const favTags={}; for(const w of shelf.favorites) for(const t of w.tags||[]) favTags[t]=(favTags[t]||0)+1;
   const top=Object.entries(favTags).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([t])=>t);
-  app.innerHTML=`<h1>本棚</h1>
-    <div class="searchrow"><input id="shelfQ" placeholder="ワード検索"></div>
-    ${top.length?`<details><summary>お気に入りの傾向</summary><p class="tagline">${esc(top.join(' / '))}</p></details>`:''}
-    <h2 style="color:var(--blue)">後で読む</h2><div id="readList"></div>
-    <h2 style="color:var(--gold)">お気に入り</h2><div id="favList"></div>`;
+  const list=state.shelfTab==='fav'?shelf.favorites:shelf.readLater;
+  app.innerHTML=`<h1><span class="dot" style="background:var(--gold)"></span>本棚</h1>
+    <div class="tabs">
+      <button data-shelf="read" class="${state.shelfTab!=='fav'?'on':''}">後で読む ${shelf.readLater.length}</button>
+      <button data-shelf="fav" class="${state.shelfTab==='fav'?'on':''}">お気に入り ${shelf.favorites.length}</button>
+    </div>
+    <details><summary>絞り込み</summary>
+      <div class="searchrow"><input id="shelfQ" placeholder="ワード検索"></div>
+      ${listControlsHtml()}
+    </details>
+    ${state.shelfTab==='fav'&&top.length?`<details><summary>好み分析</summary>
+      <p class="tagline">${esc(top.join(' / '))}</p></details>`:''}
+    ${feedback.dislikedTags.length?`<details><summary>好きじゃないの記録</summary>
+      <p class="tagline">${esc(feedback.dislikedTags.join(' / '))}</p></details>`:''}
+    <div id="shelfList" style="margin-top:16px"></div>`;
+  app.querySelectorAll('[data-shelf]').forEach(b=>b.onclick=()=>{
+    state.shelfTab=b.dataset.shelf; state.listPage=1; render(); });
+  bindListControls(app);
   const draw=q=>{
-    const f=list=>list.filter(w=>!q||(w.title+' '+(w.tags||[]).join(' ')).includes(q));
-    renderWorks($('#readList'),f(shelf.readLater));
-    renderWorks($('#favList'),f(shelf.favorites));
+    const f=list.filter(w=>!q||(w.title+' '+(w.tags||[]).join(' ')).includes(q));
+    renderWorks($('#shelfList'),f);
   };
   draw('');
-  $('#shelfQ').oninput=e=>draw(e.target.value.trim());
+  const sq=$('#shelfQ'); if(sq) sq.oninput=e=>draw(e.target.value.trim());
 }
 function renderRecords(app){
   const open=diagnoses.find(d=>d.id===state.openDiagnosisId);
-  app.innerHTML=`<h1>記録</h1>
-    <div class="searchrow"><input id="recQ" placeholder="タイプ・タグで検索"></div>
-    <div id="recList"></div><div id="recDetail">${open?resultHtml(open)+`
-      <div class="row"><button class="btn primary" id="recWorks">おすすめを見る</button>
-      <button class="btn" id="recRedo">やり直す</button>
-      <button class="btn" id="recFav">${open.favorite?'お気に入り済':'お気に入り'}</button>
-      <button class="btn" id="recDel">削除</button></div>
-      <div style="margin-top:.8rem"><textarea id="recMemo" rows="2" style="width:100%" placeholder="メモ">${esc(open.memo||'')}</textarea></div>`:''}
-    </div>`;
-  const draw=q=>{
-    $('#recList').innerHTML=diagnoses.filter(d=>!q||(d.result.typeName+d.result.topTags.join('')).includes(q))
-      .map(d=>`<div class="card diagcard" data-rec="${d.id}"><div>${esc(d.result.typeName)} ${d.favorite?'★':''}</div>
-        <div class="tagline">${esc(d.date.slice(0,10))} ・ ${esc(d.result.topTags.slice(0,5).join(' / '))}</div></div>`).join('')
-      ||'<p class="muted">記録がありません</p>';
-    app.querySelectorAll('[data-rec]').forEach(el=>el.onclick=()=>{
-      state.openDiagnosisId=el.dataset.rec; render(); pushHist(); });
-  };
-  draw(''); $('#recQ').oninput=e=>draw(e.target.value.trim());
-  if(open){
-    $('#recWorks').onclick=()=>openDiagnosisWorks(open.id);
+  if(open && state.recordDetail){
+    app.innerHTML=`<button class="back-link" id="backRecords">← 記録</button>
+      <div style="margin-top:16px">${resultHtml(open)}</div>
+      <div class="rec-ops">
+        <button class="chip small" id="recFav" style="color:var(--gold)">${open.favorite?'✓ お気に入り':'お気に入り'}</button>
+        <button class="chip small" id="recRedo" style="color:var(--pink)">やり直す</button>
+        <button class="chip small" id="recDel">削除</button>
+      </div>
+      <h2>メモ</h2>
+      <textarea id="recMemo" rows="3" placeholder="メモ">${esc(open.memo||'')}</textarea>
+      <button class="btn primary" id="memoSave" style="margin-top:10px">メモを保存</button>`;
+    $('#backRecords').onclick=()=>{ state.recordDetail=false; render(); pushHist(); };
+    $('#resultWorks').onclick=()=>openDiagnosisWorks(open.id);
     $('#recRedo').onclick=()=>startQuiz(open.mode,{...JSON.parse(JSON.stringify(open.quiz)),phase:0});
     $('#recFav').onclick=()=>{ open.favorite=!open.favorite; persistAll(); render(); };
-    $('#recDel').onclick=()=>{ if(confirm('この記録を削除しますか？')){
-      diagnoses=diagnoses.filter(d=>d.id!==open.id); state.openDiagnosisId=null; persistAll(); render(); } };
-    $('#recMemo').onchange=e=>{ open.memo=e.target.value; persistAll(); toast('メモを保存しました'); };
+    $('#recDel').onclick=()=>{
+      if(!confirm('この記録を削除しますか？')) return;
+      diagnoses=diagnoses.filter(d=>d.id!==open.id);
+      state.openDiagnosisId=null; state.recordDetail=false; persistAll(); render(); };
+    $('#memoSave').onclick=()=>{ open.memo=$('#recMemo').value; persistAll(); toast('メモを保存しました'); };
+    return;
   }
+  app.innerHTML=`<h1><span class="dot" style="background:var(--green)"></span>記録</h1>
+    <details><summary>絞り込み</summary>
+      <div class="searchrow"><input id="recQ" placeholder="タイプ・タグで検索"></div>
+    </details>
+    <div id="recList" class="rec-list" style="margin-top:16px"></div>`;
+  const draw=q=>{
+    $('#recList').innerHTML=diagnoses.filter(d=>!q||(d.result.typeName+d.result.topTags.join('')).includes(q))
+      .map(d=>`<div class="card rec-card" data-rec="${d.id}">
+        <div class="tiny muted">${esc(fmtDate(d.date))}${d.favorite?' ・ <span style="color:var(--gold)">お気に入り</span>':''}</div>
+        <div class="type-name">${esc(d.result.typeName)}</div>
+        <div class="code">${esc(d.result.code)}</div>
+        <div class="tagline">${esc(d.result.topTags.slice(0,5).join(' / '))}</div>
+        <div class="rec-ops">
+          <button class="chip small" data-recfav="${d.id}" style="color:var(--gold)">${d.favorite?'✓ お気に入り':'お気に入り'}</button>
+          <button class="chip small" data-recredo="${d.id}" style="color:var(--pink)">やり直す</button>
+          <button class="chip small" data-recdel="${d.id}">削除</button>
+        </div></div>`).join('')
+      ||'<p class="muted">記録がありません</p>';
+    app.querySelectorAll('[data-rec]').forEach(el=>el.onclick=e=>{
+      if(e.target.closest('button')) return;
+      state.openDiagnosisId=el.dataset.rec; state.recordDetail=true; render(); scrollTo(0,0); pushHist(); });
+    app.querySelectorAll('[data-recfav]').forEach(b=>b.onclick=()=>{
+      const d=diagnoses.find(x=>x.id===b.dataset.recfav); d.favorite=!d.favorite; persistAll(); render(); });
+    app.querySelectorAll('[data-recredo]').forEach(b=>b.onclick=()=>{
+      const d=diagnoses.find(x=>x.id===b.dataset.recredo);
+      startQuiz(d.mode,{...JSON.parse(JSON.stringify(d.quiz)),phase:0}); });
+    app.querySelectorAll('[data-recdel]').forEach(b=>b.onclick=()=>{
+      if(!confirm('この記録を削除しますか？')) return;
+      diagnoses=diagnoses.filter(d=>d.id!==b.dataset.recdel);
+      if(state.openDiagnosisId===b.dataset.recdel) state.openDiagnosisId=null;
+      persistAll(); render(); });
+  };
+  draw(''); $('#recQ').oninput=e=>draw(e.target.value.trim());
 }
 function openSettings(){
-  openModal(`<h2>設定</h2>
-    <p class="small muted">検索は設定済みだよ。空欄のままで大丈夫。変えたい時だけ入力してね。</p>
+  openModal(`<h2 style="margin-top:0">設定</h2>
+    <p class="small muted">検索は設定済みです。空欄のままで大丈夫です。変えたい時だけ入力してください。</p>
     <input id="apiInput" style="width:100%" placeholder="https://…workers.dev" value="${esc(settings.apiBase||'')}">
-    <div style="margin-top:1rem"><button class="btn primary" id="apiSave">保存</button>
+    <div style="margin-top:16px"><button class="btn primary" id="apiSave">保存</button>
     <button class="btn" id="apiTest">接続テスト</button>
     <button class="btn" id="modalClose">閉じる</button></div>
-    <p class="small muted" id="apiMsg"></p>`);
+    <p class="small muted" id="apiMsg"></p>`,true);
   $('#modalClose').onclick=closeModal;
   $('#apiSave').onclick=()=>{ settings.apiBase=$('#apiInput').value.trim().replace(/\/$/,'');
     persistAll(); toast('保存しました'); closeModal(); render(); };
