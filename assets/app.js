@@ -26,6 +26,7 @@ try{
     history.replaceState(null,'',location.pathname+location.search);
   }
 }catch{}
+diagnoses.forEach(d=>{ if(d.recommendations?.some(w=>!w.type)) d.recommendations=d.recommendations.filter(w=>workTypeOf(w)==='manga'); });
 let worksCache = {}; // key -> {works,page,exhausted}
 let currentWorks = [], currentWorksKey = '';
 let loading=false, notice='';
@@ -66,7 +67,7 @@ async function api(path){
   return r.json();
 }
 async function fetchWorks({q,page=1,mode='manual',ng=[],aiPref='any'}){
-  const params=new URLSearchParams({q,page:String(page),mode,ai:aiPref});
+  const params=new URLSearchParams({q,page:String(page),mode,ai:aiPref,type:state.workType||'manga'});
   if(mode==='recommend'&&ng.length) params.set('ng',ng.join(','));
   const data=await api('/search?'+params);
   let works=dedupeWorks(data.works||[]);
@@ -360,7 +361,7 @@ async function appendManual(){
 function listControlsHtml(){
   return `<div class="tabs" style="margin:.4rem 0">${WORK_TYPES.map(([v,l])=>`<button type="button" data-wtype="${v}" class="${state.workType===v?'on':''}">${l}</button>`).join('')}</div>
   <label class="small muted">並び替え <select id="sortSel">
-    ${[['popular','人気（販売数）'],['new','新しい順'],['old','古い順'],['rating','評価'],['priceAsc','価格が安い'],['priceDesc','価格が高い']]
+    ${[['relevance','合う順'],['popular','人気（販売数）'],['new','新しい順'],['old','古い順'],['rating','評価'],['priceAsc','価格が安い'],['priceDesc','価格が高い']]
       .map(([v,l])=>`<option value="${v}" ${state.sort===v?'selected':''}>${l}</option>`).join('')}</select></label>
     <label class="small muted">表示 <select id="perSel">${[12,24,48,100].map(n=>
       `<option ${state.perPage===n?'selected':''}>${n}</option>`).join('')}</select></label>`;
@@ -401,7 +402,12 @@ function workCard(w){
 }
 function renderWorks(el, works, {appendable=false,onAppend=null}={}){
   if(!el) return;
-  const sorted=sortWorks(filterByType(works,state.workType),state.sort);
+  let pool=filterByType(works,state.workType);
+  if(state.sort==='relevance'){ const d=diagnoses.find(x=>x.id===state.openDiagnosisId);
+    const want=[...(d?.result.topTags||[]),...state.genreSelected,...(state.searchQuery||'').split(/\s+/)].filter(Boolean);
+    pool=[...pool].sort((a,b)=>{ const sc=w=>want.reduce((n,t)=>n+(((w.tags||[]).join(' ')+w.title+(w.description||'')).includes(t)?1:0),0);
+      return sc(b)-sc(a)||(b.sales||0)-(a.sales||0); }); }
+  const sorted=sortWorks(pool,state.sort);
   const pages=Math.max(1,Math.ceil(sorted.length/state.perPage));
   if(state.listPage>pages) state.listPage=pages;
   const slice=sorted.slice((state.listPage-1)*state.perPage,state.listPage*state.perPage);

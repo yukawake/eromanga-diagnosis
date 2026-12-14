@@ -144,7 +144,7 @@ export function sortWorks(works, key){
   const arr=[...works];
   const num=v=>typeof v==='number'?v:-1;
   switch(key){
-    case 'new': return arr.sort((a,b)=>(b.releaseDate||'').localeCompare(a.releaseDate||''));
+    case 'relevance': return arr; case 'new': return arr.sort((a,b)=>(b.releaseDate||'').localeCompare(a.releaseDate||''));
     case 'old': return arr.sort((a,b)=>(a.releaseDate||'9999').localeCompare(b.releaseDate||'9999'));
     case 'popular': return arr.sort((a,b)=>num(b.sales)-num(a.sales));
     case 'rating': return arr.sort((a,b)=>num(b.rating)-num(a.rating));
@@ -163,7 +163,7 @@ export const DEFAULT_STATE = {
   tab:'home', exploreMode:'diagnosis', openDiagnosisId:null,
   searchQuery:'', searchPage:1, genreSelected:[], listPage:1, scrollY:0,
   quiz:{mode:'full', phase:0, answers:{}, tags:[], ng:[], aiPref:'any', intensity:{}},
-  sort:'popular', perPage:12, workType:'manga',
+  sort:'relevance', perPage:12, workType:'manga',
 };
 export function mergeState(saved){
   if(!saved || typeof saved!=='object') return structuredClone(DEFAULT_STATE);
