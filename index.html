@@ -3,25 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b0a0d">
+<meta name="theme-color" content="#0e0b10">
 <title>エロ漫画診断・記録版</title>
 <link rel="stylesheet" href="assets/styles.css">
 </head>
 <body>
 <div id="frameHint" aria-hidden="true"><span>枠へ投げると検索</span></div>
 <header id="topbar">
-  <div class="brand">好み診断</div>
   <button id="settingsBtn" class="ghost" type="button">設定</button>
 </header>
 <main id="app" aria-live="polite"></main>
 <button id="backBtn" class="navfloat left" type="button" aria-label="前の画面へ">← 戻る</button>
 <button id="fwdBtn" class="navfloat right" type="button" aria-label="次の画面へ">進む →</button>
 <nav id="bottomnav" aria-label="メイン">
-  <button data-tab="home" type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1z"/></svg><br>ホーム</button>
-  <button data-tab="quiz" type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg><br>診断</button>
-  <button data-tab="explore" type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg><br>探す</button>
-  <button data-tab="shelf" type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 4v16M9 4v16M13 5l5 15M4 4h5M4 20h5"/></svg><br>本棚</button>
-  <button data-tab="records" type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/></svg><br>記録</button>
+  <button data-tab="home" type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1z"/></svg>ホーム</button>
+  <button data-tab="quiz" type="button"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg>診断</button>
+  <button data-tab="explore" type="button"><span class="navbadge" id="badge-explore"></span><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>探す</button>
+  <button data-tab="shelf" type="button"><span class="navbadge" id="badge-shelf"></span><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 4v16M9 4v16M13 5l5 15M4 4h5M4 20h5"/></svg>本棚</button>
+  <button data-tab="records" type="button"><span class="navbadge" id="badge-records"></span><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/></svg>記録</button>
 </nav>
 <div id="toast" role="status"></div>
 <div id="modal" hidden></div>
