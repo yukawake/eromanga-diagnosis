@@ -95,9 +95,10 @@ export async function dlsiteDetail(id, fetchFn){
     url:`https://www.dlsite.com/maniax/work/=/product_id/${id}.html`,
   };
 }
-export async function searchDlsite(q,page,fetchFn){
+export async function searchDlsite(q,page,fetchFn,type='manga'){
+  const wt={manga:'MNG',game:'GAM',voice:'SOU'}[type];
   const kw=encodeURIComponent(q);
-  const url=`https://www.dlsite.com/maniax/fsr/=/language/jp/sex_category%5B0%5D/male/keyword/${kw}/per_page/30/page/${page}/`;
+  const url=`https://www.dlsite.com/maniax/fsr/=/language/jp/sex_category%5B0%5D/male/keyword/${kw}/${wt?`work_type%5B0%5D/${wt}/`:''}per_page/30/page/${page}/`;
   const html=await fetchText(url,fetchFn);
   const ids=parseDlsiteIds(html).slice(0,24);
   const works=[];
@@ -148,14 +149,14 @@ export async function handleRequest(request, fetchFn=fetch){
     const page=Math.max(1,Number(url.searchParams.get('page')||1));
     const mode=url.searchParams.get('mode')==='recommend'?'recommend':'manual';
     const ng=(url.searchParams.get('ng')||'').split(',').map(s=>s.trim()).filter(Boolean);
-    const ai=url.searchParams.get('ai')||'any';
+    const ai=url.searchParams.get('ai')||'any'; const type=url.searchParams.get('type')||'manga';
     if(!q) return json({works:[],exhausted:true});
     // multi-word: search whole phrase and each word for coverage
     const queries=[q,...q.split(/\s+/).filter(w=>w.length>1&&w!==q)];
     let works=[], exhausted=true;
     for(const query of queries){
       for(const searcher of [searchDlsite,searchToranoana]){
-        try{ const r=await searcher(query,page,fetchFn);
+        try{ const r=await searcher(query,page,fetchFn,type);
           works.push(...r.works); if(!r.exhausted) exhausted=false;
         }catch{ /* one store failing must not kill search */ }
       }
