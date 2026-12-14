@@ -567,7 +567,7 @@ function renderRecords(app){
 }
 function openSettings(){
   openModal(`<h2>設定</h2>
-    <p class="small muted">検索API（Cloudflare Worker）のURL。空欄だと診断・記録・本棚のみ使えます。</p>
+    <p class="small muted">検索は設定済みだよ。空欄のままで大丈夫。変えたい時だけ入力してね。</p>
     <input id="apiInput" style="width:100%" placeholder="https://…workers.dev" value="${esc(settings.apiBase||'')}">
     <div style="margin-top:1rem"><button class="btn primary" id="apiSave">保存</button>
     <button class="btn" id="apiTest">接続テスト</button>
