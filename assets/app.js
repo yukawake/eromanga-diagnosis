@@ -11,6 +11,21 @@ let shelf = load(LS.shelf,{readLater:[],favorites:[]});
 let savedSearches = load(LS.saved,[]); // {id,name,kind:'search'|'genre',query,genres[]}
 let settings = load(LS.settings,{apiBase:''});
 let feedback = load(LS.feedback,{dislikedTags:[],dislikedIds:[]});
+// One-tap record import: #import=<base64url JSON array> (fragment is never sent to a server)
+try{
+  const m=location.hash.match(/#import=([A-Za-z0-9_-]+)/);
+  if(m){
+    const bytes=Uint8Array.from(atob(m[1].replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+    const imported=JSON.parse(new TextDecoder().decode(bytes));
+    if(Array.isArray(imported)){
+      for(const d of imported.reverse()){
+        if(d&&d.id&&d.result){ diagnoses=diagnoses.filter(x=>x.id!==d.id); diagnoses.unshift(d); }
+      }
+      save(LS.diagnoses,diagnoses);
+    }
+    history.replaceState(null,'',location.pathname+location.search);
+  }
+}catch{}
 let worksCache = {}; // key -> {works,page,exhausted}
 let currentWorks = [], currentWorksKey = '';
 let loading=false, notice='';
